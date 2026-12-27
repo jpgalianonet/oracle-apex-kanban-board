@@ -1,0 +1,19 @@
+{
+  "name": "oracle-apex-kanban-board",
+  "version": "1.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "extract": "node tools/plugin.mjs extract",
+    "build": "node tools/plugin.mjs build",
+    "check": "node tools/plugin.mjs check",
+    "test": "node tools/plugin.mjs check && node --test tests/"
+  },
+  "devDependencies": {
+    "clean-css": "^5.3.3",
+    "jquery": "^3.8.0",
+    "playwright": "^1.63.0",
+    "terser": "^5.51.4"
+  }
+}
