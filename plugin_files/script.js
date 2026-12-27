@@ -1,80 +1,69 @@
 apex.jQuery( apex.gPageContext$ ).on( "apexreadyend", function( e ) {
-    $('.s-g-container').each(function(){
+    apex.jQuery('.s-g-container').each(function(){
         kanban.initialize('#'+this.id,this.getAttribute('dropitemajax'),this.getAttribute('dropgroupajax'))
     });
 } ); 
 
 
 var kanban = (function ($) {
-    var kanbancount = $('.s-g-container').length
-    var initialized = false;
-    /* get model */
-    
+
+    /* Compare attribute values instead of building a selector, so that keys may contain any character */
+    function byAttr($elements, name, value) {
+        return $elements.filter(function () {
+            return value != null && this.getAttribute(name) === String(value);
+        });
+    }
+
     return {
         initialize: function ( parentID,dropitemajax,dropgroupajax) {
             
             var drakeItems = null;
             var drakeGroups = null;
+            var scrollItems = null;
+            var scrollGroups = null;
             var lastItemsData = [];
             var lastGroupsData = [];
-            kanbancount -= 1;
+            var parent = $( parentID);
 
-            if (initialized){
+            if (!parent.length || parent.data('kanbanInitialized')){
                 return; 
             } 
-            initialized = kanbancount == 0 ? true:false;
-            var parent = $( parentID);
+            parent.data('kanbanInitialized', true);
             let tc$ = parent.find('.kb-group-container').parent();
             let viewInstance = tc$.tableModelView('instance');
             let model = tc$.tableModelView('getModel');
             
             //model.setOption('editable',true)
 
-            function relocate(itemsToFind,sourceItemIndex){
-                parent = $( parentID);
-                $(parentID).find(itemsToFind?itemsToFind:'[relocationneed]').each(function(){
+            function columnHeader(colId){
+                return byAttr(parent.find('[parentheaderid]'), 'parentheaderid', colId);
+            }
+
+            function findCard(cardId){
+                return byAttr(parent.find('.kb-items'), 'data-id', cardId);
+            }
+
+            function findColumn(colId, groupId){
+                var $group = byAttr(parent.find('.reportgroup'), 'data-group-id', groupId);
+                return byAttr(($group.length ? $group : parent).find('.kb-item-container'), 'datastatus', colId);
+            }
+
+            function relocate(){
+                parent.find('[relocationneed]').each(function(){
                     var $itemContainer = $(this);
                     
                     var colId = $itemContainer.attr('datastatus'); 
                     var dataid = $itemContainer.attr('data-id'); 
                     
-                    var groupid = null;
-                    
-
                     if(colId){
-                        var $group;
-                        /* Not needed because model.setRecord using instead of overwrite behaviour */
-                        /*var cardData = lastItemsData.filter(function(e) {
-                            return e.id == dataid
-                        });
-                        if(cardData?.length > 0 ){
-                            colId = cardData[0].status;
-                            groupid = cardData[0].groupid;
-                            $group = parent.find('[data-group-id="'+groupid+'"]');
-                        }
-                        else{
-                            $group = $itemContainer.closest('.reportgroup');
-                        } */
-                        
-                        var dataGroupId = model?.getRecordValue(dataid,'APEX$CONTROL_BREAK_VALUE')
-                        $group = parent.find('[data-group-id='+dataGroupId+']')
-                        var $targetRegion = ($group && $group.length)
-                            ? $group.find('.kb-item-container[datastatus="' + colId + '"]')
-                            : parent.find('.kb-item-container[datastatus="' + colId + '"]');
+                        var $targetRegion = findColumn(colId, model?.getRecordValue(dataid,'APEX$CONTROL_BREAK_VALUE'));
                         
                         if($targetRegion.length){
-                            
-                            var $children = $targetRegion.children();
-                            if ($children.length > sourceItemIndex) {
-                                $itemContainer.insertBefore($children.eq(sourceItemIndex));
-                            } else {
-                                $targetRegion.append($itemContainer);
-                            }
+                            $targetRegion.first().append($itemContainer);
 
-                            
-
-                            var cardicon = $(parentID).find('[parentheaderid="'+colId+'"]').attr('card-icon');
-                            var cardcolor = $(parentID).find('[parentheaderid="'+colId+'"]').attr('card-icon-color');
+                            var $header = columnHeader(colId);
+                            var cardicon = $header.attr('card-icon');
+                            var cardcolor = $header.attr('card-icon-color');
 
                             var $icon = $(this).find('.card-header > i');
 
@@ -101,14 +90,26 @@ var kanban = (function ($) {
             
             addDragulaToItems();
             addDragulaToGroups();
-            $(parentID).on( "tablemodelviewpagechange", function( event, data ) {
+
+            /* Delegated on the component container: bound once, still valid after a refresh or a page change */
+            parent.on('click', '.kb-collapsable', function() {
+                toggleGroup($(this).parent(), true);
+            });
+            /*
+            On mobile this prevents the default page scrolling while dragging an item.
+            https://github.com/bevacqua/dragula/issues/487
+            */
+            parent.on('touchmove', '.kb-items, .kb-group-region > .kb-card', function(event) {
+                event.preventDefault();
+            });
+
+            parent.on( "tablemodelviewpagechange", function( event, data ) {
                 relocate();
-                if (drakeItems) {
-                    drakeItems.destroy();
-                }
-                if (drakeGroups) {
-                    drakeGroups.destroy();
-                }
+                [drakeItems, drakeGroups, scrollItems, scrollGroups].forEach(function(instance) {
+                    if (instance) {
+                        instance.destroy();
+                    }
+                });
                 addDragulaToItems();
                 addDragulaToGroups();
                 
@@ -142,8 +143,8 @@ var kanban = (function ($) {
                 });
                 
 
-                var containers = Array.from(document.querySelectorAll('.kb-item-container'));
-                var scroll = autoScroll(
+                var containers = Array.from(parent[0].querySelectorAll('.kb-item-container'));
+                scrollItems = autoScroll(
                     [window].concat(containers),
                     {
                         maxSpeed: 15,
@@ -156,24 +157,13 @@ var kanban = (function ($) {
                     }
                 );
 
-                /*                    
-                On mobile this prevents the default page scrolling while dragging an item. 
-                https://github.com/bevacqua/dragula/issues/487
-                */
-                parent.find(".kb-group-container").on('click', '.kb-collapsable', function(event) {
-                    toggleGroup($(this).parent(), true);
-                });
-                parent.find('.kb-item-container').on('touchmove', '.kb-items', function(event) {
-                    event.preventDefault();
-                });
-
                 drakeItems.on("drag", function (el, source) {
                     var _el = $(el);
                     var _source = $(source);
 
                     sourceItemIndex = _el.index();
                     var next = _el.next();
-                    sourceItemSibling = next.length > 0 ? $(next[0]) : null;
+                    sourceItemSibling = next.length > 0 ? next : null;
 
                     var dragData = {
                         "itemId": _el.attr("data-id"),
@@ -228,45 +218,59 @@ var kanban = (function ($) {
                         dropData.targetColumnId + "/" + 
                         dropData.targetItemIndex
                     ); */
-                    if(dropitemajax){
-                        try {
-                            apex.server.process(dropitemajax, 
-                                {
-                                    x01: dropData.itemId,
-                                    x02: dropData.sourceGroupId,
-                                    x03: dropData.sourceColumnId,
-                                    x04: dropData.sourceItemIndex,
-                                    x05: dropData.targetGroupId,
-                                    x06: dropData.targetColumnId,
-                                    x07: dropData.targetItemIndex
-                                }, {
-                                    success: function (d) {
-                                        if(d.success){
-                                            parent.trigger('kanbanafterdrop', [dropData]);
-                                        }
-                                        else{
-                                            updateCardHeader(_el, dropData,true);
-                                            relocate('[data-id='+dropData.itemId+']',sourceItemIndex);
-                                            dropData.sqlcode = d?.sqlcode;
-                                            parent.trigger('kanbandroperror', [dropData]);
-                                        }
-                                    },
-                                    error: function (d) {
-                                        updateCardHeader(_source, dropData,true);
-                                        relocate('[data-id='+dropData.itemId+']',sourceItemIndex);
-                                        parent.trigger('kanbandroperror', [dropData]);
-                                    },
-                                    dataType: "json"
-                                });
-                        } catch (e) {
-                        }
-                    }
+                    /* Captured per drop: another card may be dragged before this call returns */
+                    var nextItem = sourceItemSibling;
                     
+                    function rollback(sqlcode) {
+                        /* The card may have been rendered again since the drop, or be on another page now */
+                        var $card = findCard(dropData.itemId);
+                        updateCardHeader($card.length ? $card : _el, dropData, true);
+                        if ($card.length) {
+                            restorePosition($card, findColumn(dropData.sourceColumnId, dropData.sourceGroupId), nextItem);
+                        }
+                        dropData.sqlcode = sqlcode;
+                        parent.trigger('kanbandroperror', [dropData]);
+                    }
+
                     updateCardHeader(_el, dropData);
 
+                    if(dropitemajax){
+                        apex.server.process(dropitemajax, 
+                            {
+                                x01: dropData.itemId,
+                                x02: dropData.sourceGroupId,
+                                x03: dropData.sourceColumnId,
+                                x04: dropData.sourceItemIndex,
+                                x05: dropData.targetGroupId,
+                                x06: dropData.targetColumnId,
+                                x07: dropData.targetItemIndex
+                            }, {
+                                success: function (d) {
+                                    if(d?.success){
+                                        parent.trigger('kanbanafterdrop', [dropData]);
+                                    }
+                                    else{
+                                        rollback(d?.sqlcode);
+                                    }
+                                },
+                                error: function () {
+                                    rollback();
+                                },
+                                dataType: "json"
+                            });
+                    }
+
                     parent.trigger('kanbandrop', [dropData]);
-                    
                 });
+            }
+
+            /* Put an element back before its former next sibling, or last when that sibling is gone */
+            function restorePosition($element, $container, $next) {
+                if ($next && $container.length && $next.parent().is($container)) {
+                    $element.insertBefore($next);
+                } else {
+                    $container.first().append($element);
+                }
             }
 
             function updateCardHeader(_card,dropData,err) {
@@ -286,8 +290,9 @@ var kanban = (function ($) {
                     new_status = dropData.targetColumnId;
                 }
 
-                var cardicon = $(parentID).find('[parentheaderid="'+new_status+'"]').attr('card-icon');
-                var cardcolor = $(parentID).find('[parentheaderid="'+new_status+'"]').attr('card-icon-color');
+                var $header = columnHeader(new_status);
+                var cardicon = $header.attr('card-icon');
+                var cardcolor = $header.attr('card-icon-color');
                 var $cardHeader = _card.find('.card-header');
                 var $iconElement = $cardHeader.find('i');
 
@@ -303,21 +308,25 @@ var kanban = (function ($) {
                 }
                 
                 _card.removeClass('gu-transit');
-                _card.attr('relocationneed','')
-                var cardid = dropData.itemId;
-                var modelnewvalue = _card[0].outerHTML;
                 
-                model.setOption('editable',true)
-                model.setRecordValue(cardid,'APEX$ROW_CONTENT',modelnewvalue);
-                sourceGroupId != new_groupid?
-                    model.setRecordValue(cardid,'APEX$CONTROL_BREAK_VALUE',groupid):null;
-                model.setOption('editable',false)
-                model.clearChanges()
+                if (model) {
+                    /* The stored copy must be placed again by relocate() when the page is rendered from the model */
+                    _card.attr('relocationneed','')
+                    var modelnewvalue = _card[0].outerHTML;
+                    _card.removeAttr('relocationneed');
+
+                    model.setOption('editable',true)
+                    model.setRecordValue(cardid,'APEX$ROW_CONTENT',modelnewvalue);
+                    sourceGroupId != new_groupid?
+                        model.setRecordValue(cardid,'APEX$CONTROL_BREAK_VALUE',groupid):null;
+                    model.setOption('editable',false)
+                    model.clearChanges()
+                }
                 
                 lastItemsData.forEach(function(e) {
                     if (e.id == cardid) {
                         e.status = new_status; 
-                        e.groupid = new_groupid;
+                        e.groupid = groupid;
                     }
                 });
                 
@@ -349,8 +358,8 @@ var kanban = (function ($) {
                         });
                     }
                 });
-                var containers = Array.from(document.querySelectorAll('.kb-group-container'));
-                var scroll = autoScroll(
+                var containers = Array.from(parent[0].querySelectorAll('.kb-group-container'));
+                scrollGroups = autoScroll(
                     [window].concat(containers),
                     {
                         maxSpeed: 15,
@@ -362,22 +371,11 @@ var kanban = (function ($) {
                         }
                     }
                 );
-                /*                    
-                On mobile this prevents the default page scrolling while dragging an item. 
-                https://github.com/bevacqua/dragula/issues/487
-                */
-                $('.kb-group-region > .kb-card').each(function (index, card) {
-                    card.addEventListener('touchmove', function (event) {
-                        event.preventDefault();
-                    });
-                });
-
-
                 drakeGroups.on("drag", function (el, source) {
                     var _el = $(el);
                     sourceItemIndex = _el.index();
                     var next = _el.next();
-                    sourceItemSibling = next.length > 0 ? $(next[0]) : null;
+                    sourceItemSibling = next.length > 0 ? next : null;
 
                     var dragData = {
                         "groupId": _el.attr("data-group-id"),
@@ -430,42 +428,36 @@ var kanban = (function ($) {
                         dropData.targetGroupIndex
                     );
                     */
-                    if(dropgroupajax){
-                        try {
-                            apex.server.process(dropgroupajax, 
-                                {
-                                    x01: dropData.groupId,
-                                    x02: dropData.sourceGroupIndex,
-                                    x03: dropData.targetGroupIndex
-                                }, {
-                                    success: function (d) {
-                                        if(!d.success){
-                                            if (sourceItemSibling) {
-                                                _el.insertBefore(sourceItemSibling);
-                                            } else {
-                                                _source.append(_el);
-                                            }
-                                            dropData.sqlcode = d?.sqlcode;
-                                            parent.trigger('kanbandropgrouperror', [dropData]);
-                                        }
-                                        else{
-                                            parent.trigger('kanbanafterdropgroup', [dropData]);
-                                        }
-                                    },
-                                    error: function (d) {
-                                        /* move item back to last known position */
-                                        if (sourceItemSibling) {
-                                            _el.insertBefore(sourceItemSibling);
-                                        } else {
-                                            _source.append(_el);
-                                        }
-                                        parent.trigger('kanbandropgrouperror', [dropData]);
-                                    },
-                                    dataType: "json"
-                                });
-                        } catch (e) {
-                        }
+                    var nextGroup = sourceItemSibling;
+
+                    function rollback(sqlcode) {
+                        restorePosition(_el, _source, nextGroup);
+                        dropData.sqlcode = sqlcode;
+                        parent.trigger('kanbandropgrouperror', [dropData]);
                     }
+
+                    if(dropgroupajax){
+                        apex.server.process(dropgroupajax, 
+                            {
+                                x01: dropData.groupId,
+                                x02: dropData.sourceGroupIndex,
+                                x03: dropData.targetGroupIndex
+                            }, {
+                                success: function (d) {
+                                    if(d?.success){
+                                        parent.trigger('kanbanafterdropgroup', [dropData]);
+                                    }
+                                    else{
+                                        rollback(d?.sqlcode);
+                                    }
+                                },
+                                error: function () {
+                                    rollback();
+                                },
+                                dataType: "json"
+                            });
+                    }
+
                     parent.trigger('kanbandropgroup', [dropData]);
                 });
             }

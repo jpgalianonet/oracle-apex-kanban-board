@@ -15,6 +15,19 @@ Unlike the original Material Kanban Board Plugin which is implemented as a **Reg
   - Fully compatible with **Faceted Search**
   - Supports **Pagination**
 
+## Development
+
+`template_component_plugin_kanban_board.sql` is the installable export. It embeds the files of `plugin_files/`.
+
+```
+npm install
+npm run build     # minify script.js and style.css, then embed plugin_files/ in the SQL export
+npm run extract   # the reverse, after exporting the plug-in from App Builder
+npm test          # browser tests with a simulated APEX (npx playwright install chromium first)
+```
+
+Do not edit `*.min.*` or the hexadecimal blocks by hand. The application in `example_app/` still embeds version 1.0.
+
 ## Demo
 
 You can try the demo using the link below:

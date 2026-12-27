@@ -8,7 +8,7 @@
     "extract": "node tools/plugin.mjs extract",
     "build": "node tools/plugin.mjs build",
     "check": "node tools/plugin.mjs check",
-    "test": "node tools/plugin.mjs check && node --test tests/"
+    "test": "node tools/plugin.mjs check && node --test"
   },
   "devDependencies": {
     "clean-css": "^5.3.3",
