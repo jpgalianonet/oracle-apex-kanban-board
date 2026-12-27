@@ -16,6 +16,7 @@ var kanban = (function ($) {
             var drakeItems = null;
             var drakeGroups = null;
             var lastItemsData = [];
+            var lastGroupsData = [];
             kanbancount -= 1;
 
             if (initialized){
@@ -55,7 +56,7 @@ var kanban = (function ($) {
                             $group = $itemContainer.closest('.reportgroup');
                         } */
                         
-                        var dataGroupId = model.getRecordValue(dataid,'APEX$CONTROL_BREAK_VALUE')
+                        var dataGroupId = model?.getRecordValue(dataid,'APEX$CONTROL_BREAK_VALUE')
                         $group = parent.find('[data-group-id='+dataGroupId+']')
                         var $targetRegion = ($group && $group.length)
                             ? $group.find('.kb-item-container[datastatus="' + colId + '"]')
@@ -96,13 +97,6 @@ var kanban = (function ($) {
                 
             }
 
-            /* model.subscribe( {
-                onChange: function( changeType, change ) {
-                    console.log(changeType,change)
-                    relocate()
-                },
-            } );  */
-
             relocate();
             
             addDragulaToItems();
@@ -128,12 +122,11 @@ var kanban = (function ($) {
                     direction: 'vertical',
                     revertOnSpill: true, 
                     accepts: function (el, target, source, sibling) {
-                        //if (configJSON.allowDragItemsBetweenGroups) {
-                            return true;
-                        //}
-                        return $(source).closest('.kb-row').attr("data-group-id") == $(target).closest('.kb-row').attr("data-group-id");
-                    }
+                        return true;
+                    },
+                    mirrorContainer: document.querySelector(parentID)
                 });
+                lastItemsData = [];
                 $(parent).find('.kb-items').each(function() {
                     var dataId = $(this).attr('data-id');
                     var status = $(this).attr('datastatus');
@@ -168,7 +161,6 @@ var kanban = (function ($) {
                 https://github.com/bevacqua/dragula/issues/487
                 */
                 parent.find(".kb-group-container").on('click', '.kb-collapsable', function(event) {
-                    console.log($(this).parent().find(".card-footer"))
                     toggleGroup($(this).parent(), true);
                 });
                 parent.find('.kb-item-container').on('touchmove', '.kb-items', function(event) {
@@ -183,31 +175,23 @@ var kanban = (function ($) {
                     var next = _el.next();
                     sourceItemSibling = next.length > 0 ? $(next[0]) : null;
 
-                    var cardData = lastItemsData.filter(function(e) {
-                        
-                        return e.id == _el.attr("data-id")
-                    });
-
-                    if(cardData.length == 0){
-                        apex.message.clearErrors();
-                        apex.message.showErrors( [
-                            {
-                                type:       "error",
-                                location:   [ "page"],
-                                message:    apex.lang.getMessage('SYSTEM_MANIPULATION_DETECTED'),
-                                unsafe:     false
-                            }
-                        ] );
-                        $(parent[0]).remove();
-                        return;
-                    }
-
                     var dragData = {
                         "itemId": _el.attr("data-id"),
                         "sourceGroupId": _source.closest('.kb-row').attr("data-group-id"),
                         "sourceColumnId": _source.attr("datastatus"),
                         "sourceItemIndex": sourceItemIndex
                     };
+
+                    var cardData = lastItemsData.filter(function(e) {
+                        
+                        return e.id == _el.attr("data-id")
+                    });
+
+                    if(cardData.length == 0){
+                        parent.trigger('kanbanmanualalterationdetected', [dragData]);
+                        return;
+                    }
+
                     parent.trigger('kanbandrag', [dragData]);
                 });
                 drakeItems.on("drop", function (el, target, source, sibling) {
@@ -226,20 +210,12 @@ var kanban = (function ($) {
                     };
 
                     var cardData = lastItemsData.filter(function(e) {
+                        
                         return e.id == _el.attr("data-id")
                     });
 
                     if(cardData.length == 0){
-                        apex.message.clearErrors();
-                        apex.message.showErrors( [
-                            {
-                                type:       "error",
-                                location:   [ "page"],
-                                message:    apex.lang.getMessage('SYSTEM_MANIPULATION_DETECTED'),
-                                unsafe:     false
-                            }
-                        ] );
-                        $(parent[0]).remove();
+                        parent.trigger('kanbanmanualalterationdetected', [dropData]);
                         return;
                     }
                     
@@ -269,26 +245,13 @@ var kanban = (function ($) {
                                             parent.trigger('kanbanafterdrop', [dropData]);
                                         }
                                         else{
-                                            /* if (sourceItemSibling) {
-                                                _el.insertBefore(sourceItemSibling);
-                                            } else {
-                                                _source.append(_el);
-                                            }  */
-
                                             updateCardHeader(_el, dropData,true);
                                             relocate('[data-id='+dropData.itemId+']',sourceItemIndex);
-                                            dropData.sqlcode = d.sqlcode;
+                                            dropData.sqlcode = d?.sqlcode;
                                             parent.trigger('kanbandroperror', [dropData]);
                                         }
-                                        /* model.addChangesToSaveRequest(model.getChanges());
-                                        model.save(); */
                                     },
                                     error: function (d) {
-                                        /* if (sourceItemSibling) {
-                                            _el.insertBefore(sourceItemSibling);
-                                        } else {
-                                            _source.append(_el);
-                                        } */
                                         updateCardHeader(_source, dropData,true);
                                         relocate('[data-id='+dropData.itemId+']',sourceItemIndex);
                                         parent.trigger('kanbandroperror', [dropData]);
@@ -343,11 +306,6 @@ var kanban = (function ($) {
                 _card.attr('relocationneed','')
                 var cardid = dropData.itemId;
                 var modelnewvalue = _card[0].outerHTML;
-
-                /* Update model in order to keep changes for pagination changes.
-                    Also, if ajax defined and user trying to refresh the page before saving finished, 
-                    then user gets page unsaved browser warning as default apex behaviour. 
-                */
                 
                 model.setOption('editable',true)
                 model.setRecordValue(cardid,'APEX$ROW_CONTENT',modelnewvalue);
@@ -356,13 +314,9 @@ var kanban = (function ($) {
                 model.setOption('editable',false)
                 model.clearChanges()
                 
-                //console.log(model.getChanges())
-                //console.log(model.getRecord(cardid))
-                
-
                 lastItemsData.forEach(function(e) {
                     if (e.id == cardid) {
-                        e.status = new_status; // example "IN_PROGRESS"
+                        e.status = new_status; 
                         e.groupid = new_groupid;
                     }
                 });
@@ -379,12 +333,22 @@ var kanban = (function ($) {
                 drakeGroups = dragula($(parent.find('.kb-group-container')).toArray(), {
                     direction: 'vertical',
                     revertOnSpill: true, 
+                    mirrorContainer: document.querySelector(parentID),
                     moves: function (el, container, handle) {
                         var groupcard = $(handle).closest('.kb-group-card');
                         return groupcard.length > 0;
                     }
                 });
-
+                lastGroupsData = [];
+                $(parent).find('.reportgroup').each(function() {
+                    var groupid = $(this).attr('data-group-id');
+                    // If id not exist in lastItemsData then add
+                    if (groupid && !lastGroupsData?.some(group => group.groupid === groupid)) {
+                        lastGroupsData.push({
+                            "groupid":groupid
+                        });
+                    }
+                });
                 var containers = Array.from(document.querySelectorAll('.kb-group-container'));
                 var scroll = autoScroll(
                     [window].concat(containers),
@@ -403,7 +367,6 @@ var kanban = (function ($) {
                 https://github.com/bevacqua/dragula/issues/487
                 */
                 $('.kb-group-region > .kb-card').each(function (index, card) {
-                    /* $(card).addClass("kb-card-draggable"); */
                     card.addEventListener('touchmove', function (event) {
                         event.preventDefault();
                     });
@@ -421,6 +384,15 @@ var kanban = (function ($) {
                         "sourceGroupIndex": sourceItemIndex
                     };
 
+                    var groupData = lastGroupsData.filter(function(e) {
+                        
+                        return e.groupid == dragData.groupId
+                    });
+
+                    if(groupData.length == 0){
+                        parent.trigger('kanbanmanualalterationdetected', [dragData]);
+                        return;
+                    }
                     /*
                     console.log("drag group " +
                         dragData.groupId + " from " +
@@ -441,6 +413,16 @@ var kanban = (function ($) {
                         "targetGroupIndex": _el.index()
                     };
 
+                    var groupData = lastGroupsData.filter(function(e) {
+                        
+                        return e.groupid == dropData.groupId
+                    });
+
+                    if(groupData.length == 0){
+                        parent.trigger('kanbanmanualalterationdetected', [dropData]);
+                        return;
+                    }
+
                     /*
                     console.log("moved group " +
                         dropData.groupId + " from " +
@@ -457,15 +439,13 @@ var kanban = (function ($) {
                                     x03: dropData.targetGroupIndex
                                 }, {
                                     success: function (d) {
-                                        /*console.log(d);*/
                                         if(!d.success){
                                             if (sourceItemSibling) {
                                                 _el.insertBefore(sourceItemSibling);
                                             } else {
                                                 _source.append(_el);
                                             }
-                                            //console.error(d.responseText);
-                                            dropData.sqlcode = d.sqlcode;
+                                            dropData.sqlcode = d?.sqlcode;
                                             parent.trigger('kanbandropgrouperror', [dropData]);
                                         }
                                         else{
