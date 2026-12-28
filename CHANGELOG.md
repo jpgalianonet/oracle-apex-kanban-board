@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.1.0 (non testé dans une instance APEX)
+## 1.1.1
+
+Importé et exécuté dans APEX 26.2.0 (base Oracle 26ai Free 23.26, pas 19c).
+
+- Corrige une régression de la 1.1.0 : après un refus, la carte apparaissait en double, dans sa colonne d'origine et dans la colonne cible.
+- Le modèle de la région est relu à chaque usage, car APEX peut le remplacer. Une région vide au chargement fonctionne après un rafraîchissement.
+- Un modèle rendu modifiable par APEX garde son état et ses modifications en attente.
+- Une erreur du modèle n'empêche plus l'envoi du déplacement au serveur.
+
+## 1.1.0 (remplacée par la 1.1.1)
 
 Aucun attribut ni événement renommé.
 

@@ -29,18 +29,19 @@ var kanban = (function ($) {
                 return; 
             } 
             parent.data('kanbanInitialized', true);
-            let tc$ = parent.find('.kb-group-container').parent();
-            let viewInstance = tc$.tableModelView('instance');
-            let model = tc$.tableModelView('getModel');
-            
-            //model.setOption('editable',true)
+
+            /* The view may be empty at first and its model can change over time, so it is never stored */
+            function getModel(){
+                var $view = parent.find('.kb-group-container').parent();
+                return $view.length && $view.tableModelView('instance') ? $view.tableModelView('getModel') : null;
+            }
 
             function columnHeader(colId){
                 return byAttr(parent.find('[parentheaderid]'), 'parentheaderid', colId);
             }
 
             function findCard(cardId){
-                return byAttr(parent.find('.kb-items'), 'data-id', cardId);
+                return byAttr(parent.find('.kb-items').not('.gu-mirror'), 'data-id', cardId);
             }
 
             function findColumn(colId, groupId){
@@ -49,6 +50,7 @@ var kanban = (function ($) {
             }
 
             function relocate(){
+                var model = getModel();
                 parent.find('[relocationneed]').each(function(){
                     var $itemContainer = $(this);
                     
@@ -125,7 +127,7 @@ var kanban = (function ($) {
                     accepts: function (el, target, source, sibling) {
                         return true;
                     },
-                    mirrorContainer: document.querySelector(parentID)
+                    mirrorContainer: parent[0]
                 });
                 lastItemsData = [];
                 $(parent).find('.kb-items').each(function() {
@@ -219,14 +221,16 @@ var kanban = (function ($) {
                         dropData.targetItemIndex
                     ); */
                     /* Captured per drop: another card may be dragged before this call returns */
-                    var nextItem = sourceItemSibling;
+                    var nextItemId = sourceItemSibling ? sourceItemSibling.attr('data-id') : null;
                     
                     function rollback(sqlcode) {
                         /* The card may have been rendered again since the drop, or be on another page now */
                         var $card = findCard(dropData.itemId);
                         updateCardHeader($card.length ? $card : _el, dropData, true);
+                        /* Updating the model makes APEX replace the card element: search it again */
+                        $card = findCard(dropData.itemId);
                         if ($card.length) {
-                            restorePosition($card, findColumn(dropData.sourceColumnId, dropData.sourceGroupId), nextItem);
+                            restorePosition($card, findColumn(dropData.sourceColumnId, dropData.sourceGroupId), findCard(nextItemId));
                         }
                         dropData.sqlcode = sqlcode;
                         parent.trigger('kanbandroperror', [dropData]);
@@ -266,11 +270,47 @@ var kanban = (function ($) {
 
             /* Put an element back before its former next sibling, or last when that sibling is gone */
             function restorePosition($element, $container, $next) {
-                if ($next && $container.length && $next.parent().is($container)) {
+                if ($next && $next.length && $container.length && $next.parent().is($container)) {
                     $element.insertBefore($next);
                 } else {
                     $container.first().append($element);
                 }
+            }
+
+            /* Keep the moved card in the model, for when the page is rendered from it again */
+            function updateModel(_card, cardid, groupid) {
+                var model = getModel();
+                if (!model) {
+                    return;
+                }
+                var wasEditable = model.getOption('editable');
+                var wasTracking = model.getOption('trackChanges');
+
+                /* The stored copy must be placed again by relocate() */
+                _card.attr('relocationneed','')
+                var modelnewvalue = _card[0].outerHTML;
+
+                try {
+                    /* The move is saved by the Ajax process: it must not count as an unsaved change,
+                       nor discard the changes of a model that APEX itself made editable */
+                    model.setOption('editable',true)
+                    model.setOption('trackChanges',false)
+                    model.setRecordValue(cardid,'APEX$ROW_CONTENT',modelnewvalue);
+                    if (groupid !== undefined) {
+                        model.setRecordValue(cardid,'APEX$CONTROL_BREAK_VALUE',groupid);
+                    }
+                } catch (e) {
+                    /* The move must still be sent to the server */
+                    apex.debug.warn('Kanban: model not updated for card ' + cardid, e);
+                } finally {
+                    model.setOption('trackChanges',wasTracking)
+                    model.setOption('editable',wasEditable)
+                    if (!wasEditable) {
+                        model.clearChanges()
+                    }
+                }
+                /* The view replaces the card element when its content changes in the model */
+                _card.add(findCard(cardid)).removeAttr('relocationneed');
             }
 
             function updateCardHeader(_card,dropData,err) {
@@ -309,19 +349,7 @@ var kanban = (function ($) {
                 
                 _card.removeClass('gu-transit');
                 
-                if (model) {
-                    /* The stored copy must be placed again by relocate() when the page is rendered from the model */
-                    _card.attr('relocationneed','')
-                    var modelnewvalue = _card[0].outerHTML;
-                    _card.removeAttr('relocationneed');
-
-                    model.setOption('editable',true)
-                    model.setRecordValue(cardid,'APEX$ROW_CONTENT',modelnewvalue);
-                    sourceGroupId != new_groupid?
-                        model.setRecordValue(cardid,'APEX$CONTROL_BREAK_VALUE',groupid):null;
-                    model.setOption('editable',false)
-                    model.clearChanges()
-                }
+                updateModel(_card, cardid, sourceGroupId != new_groupid ? groupid : undefined);
                 
                 lastItemsData.forEach(function(e) {
                     if (e.id == cardid) {
@@ -342,7 +370,7 @@ var kanban = (function ($) {
                 drakeGroups = dragula($(parent.find('.kb-group-container')).toArray(), {
                     direction: 'vertical',
                     revertOnSpill: true, 
-                    mirrorContainer: document.querySelector(parentID),
+                    mirrorContainer: parent[0],
                     moves: function (el, container, handle) {
                         var groupcard = $(handle).closest('.kb-group-card');
                         return groupcard.length > 0;

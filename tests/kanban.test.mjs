@@ -45,18 +45,37 @@ beforeEach(async () => {
     await page.evaluate(() => {
         window.calls = []; window.events = []; window.models = {};
         window.apex = {
-            jQuery: window.jQuery, gPageContext$: jQuery(document),
+            jQuery: window.jQuery, gPageContext$: jQuery(document), debug: { warn() {} },
             server: { process: (name, data, options) => { calls.push({ name, data, options }); } }
         };
-        jQuery.fn.tableModelView = function (method) {
-            if (method !== 'getModel') return this;
-            const id = this.closest('.s-g-container').attr('id');
-            const rows = models[id] ??= Object.fromEntries(this.find('.kb-items').get().map(el =>
-                [el.dataset.id, { APEX$CONTROL_BREAK_VALUE: el.closest('.reportgroup').dataset.groupId }]));
+        // Comme en APEX : un modèle non modifiable refuse les écritures, et getModel peut renvoyer un autre objet
+        window.createModel = (rows, options = {}) => {
+            const opts = { editable: false, trackChanges: true, ...options };
+            let changes = [];
             return {
-                getRecordValue: (r, c) => rows[r]?.[c], setRecordValue: (r, c, v) => { rows[r][c] = v; },
-                setOption() {}, clearChanges() {}
+                rows, changes: () => changes,
+                getOption: n => opts[n], setOption: (n, v) => { opts[n] = v; },
+                getRecordValue: (r, c) => rows[r]?.[c],
+                setRecordValue(r, c, v) {
+                    if (!opts.editable) throw new Error('model not editable');
+                    if (!rows[r]) throw new Error('no record ' + r);
+                    rows[r][c] = v;
+                    // Constaté en APEX 26.2 : la vue remplace l'élément de la carte par le contenu du modèle
+                    if (c === 'APEX$ROW_CONTENT') {
+                        jQuery('.kb-items').filter((i, e) => e.dataset.id === r).first().replaceWith(v);
+                    }
+                    if (opts.trackChanges) changes.push(r);
+                },
+                clearChanges() { changes = []; }
             };
+        };
+        window.rowsOf = $view => Object.fromEntries($view.find('.kb-items').get().map(el =>
+            [el.dataset.id, { APEX$CONTROL_BREAK_VALUE: el.closest('.reportgroup').dataset.groupId }]));
+        jQuery.fn.tableModelView = function (method) {
+            if (!this.length) return this;
+            const id = this.closest('.s-g-container').attr('id');
+            models[id] ??= createModel(rowsOf(this));
+            return method === 'getModel' ? models[id] : this;
         };
         for (const name of ['kanbandrop', 'kanbanafterdrop', 'kanbandroperror', 'kanbandropgrouperror', 'kanbangroupcollapsed'])
             jQuery(document).on(name, (e, d) => events.push({ name, d: { ...d } }));
@@ -109,7 +128,7 @@ for (const [label, kind, value] of [
         assert.deepEqual(await column('TODO'), ['a', 'b', 'c', 'd 4]']);
         assert.deepEqual(await column('DONE'), ['x']);
         assert.deepEqual(await eventNames(), ['kanbandrop', 'kanbandroperror']);
-        const stored = await page.evaluate(() => models.b1.b.APEX$ROW_CONTENT);
+        const stored = await page.evaluate(() => models.b1.rows.b.APEX$ROW_CONTENT);
         assert.match(stored, /data-id="b"/);
         assert.match(stored, /datastatus="TODO"/i);
         assert.deepEqual(errors, []);
@@ -173,4 +192,59 @@ test('refus du déplacement d’un groupe', async () => {
 test('le modèle de carte referme ses balises span', () => {
     const template = sql.slice(sql.indexOf('p_partial_template'), sql.indexOf('p_default_escape_mode'));
     assert.equal(template.match(/<span/g).length, template.match(/<\/span>/g).length);
+});
+
+test('tableau vide au départ, rempli par un rafraîchissement', async () => {
+    const result = await page.evaluate(() => {
+        const body = document.createElement('div');
+        body.innerHTML = document.querySelector('#b2').outerHTML.replaceAll('b2', 'b3').replaceAll('G3', 'G9').replaceAll('"z"', '"w"')
+            .replaceAll('datastatus="TODO" data-id', 'relocationneed datastatus="DONE" data-id');
+        const board = body.firstElementChild, content = board.querySelector('.kb-group-container');
+        const holder = content.parentElement;
+        content.remove();
+        document.body.append(board);
+        kanban.initialize('#b3', 'MOVE', null);
+        holder.append(content);
+        jQuery(holder).trigger('tablemodelviewpagechange');
+        return [...board.querySelectorAll('.kb-item-container[datastatus="DONE"] > .kb-items')].map(e => e.dataset.id);
+    });
+    assert.deepEqual(result, ['w']);
+    assert.deepEqual(errors, []);
+});
+
+test('le modèle courant est utilisé après son remplacement par la vue', async () => {
+    await page.evaluate(() => { window.old = models.b1; models.b1 = createModel(rowsOf(jQuery('#b1'))); });
+    await drag('a', '[data-id="x"]');
+    assert.match(await page.evaluate(() => models.b1.rows.a.APEX$ROW_CONTENT), /datastatus="DONE"/i);
+    assert.equal(await page.evaluate(() => old.rows.a.APEX$ROW_CONTENT), undefined);
+});
+
+test('un modèle modifiable garde son état et ses modifications en attente', async () => {
+    await page.evaluate(() => {
+        models.b1 = createModel(rowsOf(jQuery('#b1')), { editable: true });
+        models.b1.setRecordValue('b', 'TITLE', 'modifié');
+    });
+    await drag('a', '[data-id="x"]');
+    assert.deepEqual(await page.evaluate(() => [models.b1.changes(), models.b1.getOption('editable'), models.b1.getOption('trackChanges')]),
+        [['b'], true, true]);
+});
+
+test('une erreur du modèle n’empêche pas l’enregistrement', async () => {
+    await page.evaluate(() => { delete models.b1.rows.a; });
+    await drag('a', '[data-id="x"]');
+    assert.equal(await page.evaluate(() => calls.length), 1);
+    assert.equal(await page.evaluate(() => models.b1.getOption('editable')), false);
+    assert.deepEqual(errors, []);
+});
+
+test('refus reçu pendant que la même carte est de nouveau glissée', async () => {
+    await drag('a', '[data-id="x"]');
+    const box = await page.locator('[data-id="a"]').boundingBox();
+    await page.mouse.move(box.x + 20, box.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 30, box.y + 30, { steps: 4 });
+    assert.equal(await page.locator('.gu-mirror').count(), 1);
+    await answer(0, 'error');
+    assert.equal(await page.locator('.kb-item-container .gu-mirror').count(), 0);
+    await page.mouse.up();
 });
