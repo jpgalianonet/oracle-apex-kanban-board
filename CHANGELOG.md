@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+Importé et exécuté dans APEX 26.2.0 (base Oracle 26ai Free, pas 19c), y compris en mise à niveau depuis la 1.1.1.
+
+- Nouvel attribut « Columns (JSON) » : le nombre, l'ordre, le texte, la couleur et l'icône des colonnes viennent d'un JSON, saisi ou fourni par un item (`&P1_COLONNES.`).
+- Les attributs Status1 à Status10 restent valables quand ce JSON est vide. Sinon ils sont masqués dans Page Designer et ignorés.
+- `kanban.setColumns('region_static_id', json)` change les colonnes sans recharger la page.
+- Au-delà de la largeur disponible, le tableau défile horizontalement, y compris pendant un glisser.
+- Un JSON inutilisable affiche un message. Un avertissement de débogage signale les colonnes ignorées et les cartes dont le statut n'a pas de colonne.
+
 ## 1.1.1
 
 Importé et exécuté dans APEX 26.2.0 (base Oracle 26ai Free 23.26, pas 19c).

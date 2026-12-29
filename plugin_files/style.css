@@ -320,6 +320,30 @@
     }
 }
 
+/* Columns defined in JSON: their number is free, so the board scrolls instead of crushing them */
+.kb-json {
+    overflow-x: auto;
+}
+
+.kb-json .kb-col-header-content .title {
+    left: 0;
+    padding-inline: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.kb-config-error {
+    margin-block: 8px;
+    color: var(--ut-palette-danger-text, #b3261e);
+}
+
+@media only screen and (min-width: 1201px) {
+    .kb-json .kb-col {
+        min-inline-size: 160px;
+    }
+}
+
 /* Dragula CSS  */
 .gu-mirror {
     position: fixed !important;

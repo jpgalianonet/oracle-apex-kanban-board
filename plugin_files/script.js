@@ -14,7 +14,83 @@ var kanban = (function ($) {
         });
     }
 
+    /* An attribute fed by a page item may be escaped twice (&quot;). The result is only parsed, never rendered. */
+    function unescapeHTML(text) {
+        return new DOMParser().parseFromString(text, 'text/html').documentElement.textContent;
+    }
+
+    /* Returns the valid columns, or null when the definition is unusable */
+    function parseColumns(source) {
+        var list = source;
+        if (typeof source === 'string') {
+            try {
+                list = JSON.parse(source);
+            } catch (e) {
+                try {
+                    list = JSON.parse(unescapeHTML(source));
+                } catch (ignore) {
+                    apex.debug.error('Kanban: Columns (JSON) is not valid JSON. ' + e.message);
+                    return null;
+                }
+            }
+        }
+        if (!Array.isArray(list)) {
+            apex.debug.error('Kanban: Columns (JSON) must be an array of columns');
+            return null;
+        }
+        var seen = new Set();
+        var columns = [];
+        list.forEach(function (item, index) {
+            var column = {};
+            /* json_object(*) returns uppercase keys */
+            Object.keys(item || {}).forEach(function (key) {
+                column[key.toLowerCase()] = item[key] == null ? '' : String(item[key]).trim();
+            });
+            if (!column.id || seen.has(column.id)) {
+                apex.debug.warn('Kanban: column ' + (index + 1) + ' ignored, its id is ' + (column.id ? 'already used' : 'missing'));
+                return;
+            }
+            seen.add(column.id);
+            if (column.color && !CSS.supports('color', column.color)) {
+                apex.debug.warn('Kanban: invalid color for column ' + column.id);
+                column.color = '';
+            }
+            if (/(^|\s)fa-/.test(column.icon) && !/(^|\s)fa(\s|$)/.test(column.icon)) {
+                column.icon = 'fa ' + column.icon;
+            }
+            columns.push(column);
+        });
+        return columns.length ? columns : null;
+    }
+
+    /* Values come from data: they are only written with text(), attr() and css(), never as HTML */
+    function newHeader(column) {
+        return $('<div class="kb-col kb-col-header kb-json-col">')
+            .attr({ parentheaderid: column.id, 'card-icon': column.icon || null, 'card-icon-color': column.color || null })
+            .append($('<div class="kb-col-header-content">').css('border-top-color', column.color || '')
+                .append($('<p class="title">').attr('title', column.text || column.id).text(column.text || column.id)));
+    }
+
+    function newColumn(column, $newItemLink) {
+        var $container = $('<div class="kb-item-container">').attr('datastatus', column.id);
+        var $content = $('<div class="kb-col-content">').css('border-left-color', column.color || '')
+            .append($('<div class="kb-col-inner-header">').append($('<p class="title">').text(column.text || column.id)), $container);
+        if ($newItemLink.length) {
+            $container.addClass('kb-item-container-with-new-card');
+            $content.append($('<div class="kb-new-item-region">').append(
+                $newItemLink.clone().removeAttr('hidden class').append('<div class="kb-new-card"><i class="fa fa-plus"></i></div>')));
+        }
+        return $('<div class="kb-col kb-item-region kb-json-col">').append($content);
+    }
+
     return {
+        /* Replace the columns without reloading the page, then refresh the cards */
+        setColumns: function (regionId, json) {
+            var $board = $('#' + CSS.escape(regionId)).find('.s-g-container').addBack('.s-g-container').first();
+            $board.attr('data-columns', typeof json === 'string' ? json : JSON.stringify(json));
+            $board.trigger('kanbancolumnschange');
+            return apex.region(regionId).refresh();
+        },
         initialize: function ( parentID,dropitemajax,dropgroupajax) {
             
             var drakeItems = null;
@@ -49,8 +125,54 @@ var kanban = (function ($) {
                 return byAttr(($group.length ? $group : parent).find('.kb-item-container'), 'datastatus', colId);
             }
 
+            var columns = null;
+
+            function readColumns(){
+                var source = parent.attr('data-columns');
+                parent.find('.kb-config-error').remove();
+                /* APEX drops the attribute when its page item is empty: a board with Status1 to Status10 has headers */
+                if (source == null && parent.find('.kb-col-header').not('.kb-first-group-header').length) {
+                    return;
+                }
+                columns = parseColumns(source || '');
+                parent.toggleClass('kb-json', !!columns);
+                parent.find('.kb-json-col').remove();
+                if (columns) {
+                    parent.find('.kb-col-header').not('.kb-first-group-header').remove();
+                    parent.children('.kb-row').first().append(columns.map(newHeader));
+                } else {
+                    parent.prepend($('<p class="kb-config-error" role="alert">').text('Kanban: no usable column. Check the Columns (JSON) attribute.'));
+                }
+            }
+
+            /* The view renders the rows again after a refresh or a page change: add the missing columns */
+            function buildColumns(){
+                if (!columns) {
+                    return;
+                }
+                parent.find('.reportgroup').each(function(){
+                    var $group = $(this);
+                    if ($group.children('.kb-json-col').length) {
+                        return;
+                    }
+                    $group.children('.kb-item-region').remove();
+                    var $newItemLink = $group.children('.kb-new-item-source');
+                    var $columns = columns.map(function(column, index){
+                        return newColumn(column, index === 0 ? $newItemLink : $());
+                    });
+                    var $card = $group.children('.kb-group-region');
+                    if ($card.length) {
+                        $card.after($columns);
+                    } else {
+                        $group.prepend($columns);
+                    }
+                });
+            }
+
             function relocate(){
+                buildColumns();
                 var model = getModel();
+                var unknown = new Set();
                 parent.find('[relocationneed]').each(function(){
                     var $itemContainer = $(this);
                     
@@ -81,15 +203,43 @@ var kanban = (function ($) {
                             
                             $itemContainer.removeAttr('relocationneed')
                             $itemContainer.css('display', '');
+                        } else {
+                            unknown.add(colId);
                         }
                     }
                     
                 });
+                if (unknown.size) {
+                    apex.debug.warn('Kanban: cards hidden, no column for status ' + Array.from(unknown).join(', '));
+                }
                 
             }
 
+            readColumns();
             relocate();
             
+            parent.on('kanbancolumnschange', readColumns);
+
+            /* dom-autoscroller only follows the innermost container (the column): scroll the board sideways here */
+            var pointerX = 0;
+            function scrollSideways(){
+                if (!drakeItems.dragging) {
+                    return;
+                }
+                var box = parent[0].getBoundingClientRect();
+                var left = Math.max(box.left, 0);
+                var right = Math.min(box.right, window.innerWidth);
+                if (pointerX < left + 60) {
+                    parent[0].scrollLeft -= 12;
+                } else if (pointerX > right - 60) {
+                    parent[0].scrollLeft += 12;
+                }
+                requestAnimationFrame(scrollSideways);
+            }
+            $(document).on('mousemove touchmove', function(event) {
+                pointerX = (event.originalEvent.touches ? event.originalEvent.touches[0] : event).clientX;
+            });
+
             addDragulaToItems();
             addDragulaToGroups();
 
@@ -184,6 +334,9 @@ var kanban = (function ($) {
                         return;
                     }
 
+                    if (columns) {
+                        requestAnimationFrame(scrollSideways);
+                    }
                     parent.trigger('kanbandrag', [dragData]);
                 });
                 drakeItems.on("drop", function (el, target, source, sibling) {

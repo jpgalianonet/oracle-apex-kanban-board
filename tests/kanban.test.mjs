@@ -248,3 +248,45 @@ test('refus reçu pendant que la même carte est de nouveau glissée', async () 
     assert.equal(await page.locator('.kb-item-container .gu-mirror').count(), 0);
     await page.mouse.up();
 });
+
+// Colonnes définies en JSON : reconstruit le tableau b1 avec cette définition
+const useColumns = json => page.evaluate(source => {
+    const old = document.querySelector('#b1');
+    const board = old.cloneNode(true);
+    board.id = 'b4';
+    board.setAttribute('data-columns', source);
+    board.querySelectorAll('.kb-items').forEach(c => { c.setAttribute('relocationneed', ''); c.closest('.reportgroup').append(c); });
+    window.messages = [];
+    for (const level of ['warn', 'error']) apex.debug[level] = m => messages.push(m);
+    old.replaceWith(board);
+    kanban.initialize('#b4', 'MOVE', null);
+    return [...board.querySelectorAll('.reportgroup:first-child .kb-item-container')]
+        .map(c => `${c.getAttribute('datastatus')}:${[...c.children].map(e => e.dataset.id)}`);
+}, typeof json === 'string' ? json : JSON.stringify(json));
+const titles = () => page.evaluate(() => [...document.querySelectorAll('#b4 .kb-col-header')].map(e => e.textContent));
+
+test('colonnes JSON : nombre, ordre et textes suivent la définition', async () => {
+    assert.deepEqual(await useColumns([{ id: 'DONE', text: 'Fini' }, { id: 3 }, { ID: 'TODO', TEXT: '<img src=x onerror=xss=1>' }]),
+        ['DONE:x', '3:', 'TODO:a,b,c,d 4]']);
+    assert.deepEqual(await titles(), ['Fini', '3', '<img src=x onerror=xss=1>']);
+    assert.equal(await page.locator('#b4 img').count(), 0);
+});
+
+test('colonnes JSON : id manquant ou en double et couleur invalide signalés', async () => {
+    assert.deepEqual(await useColumns([{ id: 'TODO', color: 'red;background:url(x)' }, { text: 'x' }, null, { id: 'TODO' }]), ['TODO:a,b,c,d 4]']);
+    // couleur, deux id manquants, un doublon, puis la carte sans colonne
+    assert.equal(await page.evaluate(() => messages.length), 5);
+    assert.equal(await page.locator('#b4 [card-icon-color]').count(), 0);
+});
+
+for (const source of ['[{"id":"TODO",}]', '{"id":"TODO"}', '[]', '[{"text":"x"}]', '']) {
+    test(`colonnes JSON inutilisables : ${source || '(vide)'}`, async () => {
+        assert.deepEqual(await useColumns(source), ['TODO:a,b,c,d 4]', 'DONE:x']);
+        assert.equal(await page.locator('#b4 .kb-config-error').count(), 1);
+        assert.deepEqual(errors, []);
+    });
+}
+
+test('colonnes JSON échappées deux fois', async () => {
+    assert.deepEqual(await useColumns('[{&quot;id&quot;:&quot;TODO&quot;}]'), ['TODO:a,b,c,d 4]']);
+});
